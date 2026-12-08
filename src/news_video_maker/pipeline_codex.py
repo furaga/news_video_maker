@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
+_IS_WINDOWS = os.name == "nt"
 RESULT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -30,6 +31,10 @@ async def run(dry_run: bool = False, from_stage: int = 1, run_id: str = "",
     executable = shutil.which(os.environ.get("CODEX_BIN") or "codex")
     if not executable:
         print("[Error] Codex CLI が見つかりません。PATH または CODEX_BIN を設定してください。")
+        return 1
+    windows_sandbox = os.environ.get("CODEX_WINDOWS_SANDBOX") if _IS_WINDOWS else None
+    if windows_sandbox and windows_sandbox not in {"elevated", "unelevated"}:
+        print("[Error] CODEX_WINDOWS_SANDBOX には elevated または unelevated を指定してください。")
         return 1
 
     log_dir = PROJECT_DIR / "logs" / datetime.now().strftime("%Y%m%d")
@@ -54,12 +59,15 @@ async def run(dry_run: bool = False, from_stage: int = 1, run_id: str = "",
             schema_path = Path(temp) / "schema.json"
             result_path = Path(temp) / "result.json"
             schema_path.write_text(json.dumps(RESULT_SCHEMA), encoding="utf-8")
-            cmd = [executable, "--search", "--ask-for-approval", "never", "exec",
+            cmd = [executable, "--search", "--enable", "image_generation",
+                   "--ask-for-approval", "never", "exec",
                    "--cd", str(PROJECT_DIR), "--sandbox", "workspace-write",
                    "-c", "sandbox_workspace_write.network_access=true",
                    "-c", 'shell_environment_policy.inherit="all"',
                    "--color", "never", "--output-schema", str(schema_path),
                    "--output-last-message", str(result_path)]
+            if windows_sandbox:
+                cmd.extend(["-c", f'windows.sandbox="{windows_sandbox}"'])
             if os.environ.get("CODEX_MODEL"):
                 cmd.extend(["--model", os.environ["CODEX_MODEL"]])
             cmd.append("-")

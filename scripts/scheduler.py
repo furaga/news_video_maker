@@ -151,7 +151,7 @@ def _find_missing_slots(
 
 # --- パイプライン実行 ---------------------------------------------------------
 
-def _run_pipeline_for_slot(slot_utc: datetime, mode: str, dry_run: bool, engine: str = "claude") -> bool:
+def _run_pipeline_for_slot(slot_utc: datetime, mode: str, dry_run: bool, engine: str = "codex") -> bool:
     """欠落スロットに対してパイプラインを実行する"""
     publish_at = slot_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     slot_jst = slot_utc.astimezone(_JST).strftime("%Y-%m-%d %H:%M JST")
@@ -184,7 +184,7 @@ def _run_pipeline_for_slot(slot_utc: datetime, mode: str, dry_run: bool, engine:
 
 # --- メインロジック -----------------------------------------------------------
 
-def check_and_fill(config: dict, dry_run: bool, engine: str = "claude") -> bool:
+def check_and_fill(config: dict, dry_run: bool, engine: str = "codex") -> bool:
     """一回分のチェックと補完を実行する"""
     sched_cfg = config["schedule"]
     publish_times: list[str] = sched_cfg["publish_times"]
@@ -214,7 +214,12 @@ def main():
     parser = argparse.ArgumentParser(
         description="YouTube スケジュール補完スクリプト"
     )
-    parser.add_argument("--engine", choices=["claude", "codex"], default="claude")
+    parser.add_argument(
+        "--engine",
+        choices=["codex", "claude"],
+        default="codex",
+        help="実行エンジン（デフォルト: %(default)s）",
+    )
     parser.add_argument(
         "--config",
         default="config/schedule.yml",

@@ -22,7 +22,12 @@ def main():
     parser = argparse.ArgumentParser(
         description="ニュース動画自動生成・YouTube投稿パイプライン"
     )
-    parser.add_argument("--engine", choices=["claude", "codex"], default="claude")
+    parser.add_argument(
+        "--engine",
+        choices=["codex", "claude"],
+        default="codex",
+        help="実行エンジン（デフォルト: %(default)s）",
+    )
     parser.add_argument(
         "--dry-run",
         "--skip-upload",

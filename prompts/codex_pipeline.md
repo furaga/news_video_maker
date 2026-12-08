@@ -34,17 +34,22 @@
    `02_selected.json` が生成され、参照先のスキーマを満たすことを確認する。
 3. `from_stage <= 3` の場合のみ台本を生成する。
    newsは `.claude/commands/generate-script.md`、paperは `generate-script-paper.md` を読み実行する。
+   `bg_prompt` は Codex の画像生成ツールに渡す構図の説明として書く。
    `03_script.json` を検証して次に進む。
-4. `from_stage <= 4` の場合、スクリーンショットと動画を生成する。
-   - `uv run python -m news_video_maker.video.screenshot` を実行する。
-   - `.cache/images/{run_id}/article_screenshot_full.png` が生成された場合は画像として開き、
-     白画面、ログイン画面、エラーページでないことを確認する。
-     無効ならこの画像だけを削除し、composerの背景画像フォールバックを使う。
-     撮影失敗時もフォールバックへ進み、レポートに記録する。
-   - `uv run python -m news_video_maker.video.composer` を実行する。失敗なら停止する。
+4. `from_stage <= 4` の場合、Codex の内蔵画像生成ツール `image_gen` で背景を作り、動画を合成する。
+   - `03_script.json` の `sections` の順に、各 `bg_prompt` から背景画像を1枚生成する。
+     `bg_prompt` が空の場合は、そのセクションの内容をもとに被写体を決める。
+     縦長で、被写体を中央付近に配置し、字幕を重ねる中央から下部は見やすくする。
+     文字、字幕、透かし、余白の枠は画像に入れない。観測画像や資料写真の代わりに使う場合は、説明用のイラストとして描く。
+   - ツールが返すファイルを `.cache/images/{run_id}/codex/` へコピーする。
+     PNG として、0始まりのセクション番号で `bg_00.png`、`bg_01.png` のように保存する。
+     CTA は動画合成時に最後の背景を再利用する。別途生成しない。
+   - `from_stage == 4` で同じ台本から再開するときは、保存済みの正常な PNG を再利用してよい。
+     台本を生成し直した場合は全枚数を新しく生成する。ツールを使えない場合や必要な画像がそろわない場合は `failed` とする。
+   - `uv run python -m news_video_maker.video.composer --require-generated-backgrounds` を実行する。失敗なら停止する。
 5. 再開時も投稿前の検証を省略しない。
    - `uv run python -m news_video_maker.video.validator` を実行する。
-     終了コードが非ゼロ、または `04_validation.json` の `ok` がfalseなら停止する。
+     終了コードが非ゼロ、`04_validation.json` の `ok` がfalse、または `frames` が空なら停止する。
    - `.claude/commands/validate-video.md` を読み、全フレームを画像表示して視覚検証する。
      `04_validation.json` の `ok` と `visual_check.ok` が両方trueであることを確認する。
      画像表示機能が使えない場合も停止する。

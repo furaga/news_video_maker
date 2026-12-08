@@ -1,6 +1,8 @@
 """moviepy 動画合成"""
+import argparse
 import base64
 import hashlib
+import io
 import json
 import logging
 import re
@@ -9,9 +11,9 @@ from datetime import datetime
 from pathlib import Path
 
 from moviepy import AudioFileClip, concatenate_videoclips
+from PIL import Image
 
 from news_video_maker.config import AUDIO_DIR, IMAGES_DIR, OUTPUT_DIR, PIPELINE_DIR
-from news_video_maker.video.background import generate_background_images
 from news_video_maker.video.tts import synthesize
 from news_video_maker.video.visuals import (
     generate_cta_clip,
@@ -174,9 +176,28 @@ def _path_to_data_url(path: Path) -> str:
     return f"data:{mime};base64,{b64}"
 
 
-def compose_video(script: VideoScript, output_path: Path) -> Path:
-    """台本から動画を生成してMP4に保存する"""
-    source_name = script.source_url.split("/")[2] if script.source_url else "unknown"
+def _load_generated_backgrounds(num_images: int, image_dir: Path) -> list[str]:
+    """Codex が用意したセクション別 PNG を読み込み、描画できることを確認する。"""
+    backgrounds = []
+    for index in range(num_images):
+        path = image_dir / f"bg_{index:02d}.png"
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(f"セクション {index + 1} の生成画像がありません: {path}") from exc
+        try:
+            with Image.open(io.BytesIO(data), formats=("PNG",)) as image:
+                image.load()
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise ValueError(f"セクション {index + 1} の生成画像を PNG として開けません: {path}") from exc
+        encoded = base64.b64encode(data).decode("ascii")
+        backgrounds.append(f"data:image/png;base64,{encoded}")
+    return backgrounds
+
+
+def _generate_legacy_backgrounds(script: VideoScript, num_images: int) -> list[str]:
+    """Claude パイプライン向けに従来の背景画像を生成する。"""
+    from news_video_maker.video.background import generate_background_images
 
     # 02_selected.json から英語タイトルと key_points を取得
     article_title_en = script.title
@@ -187,9 +208,35 @@ def compose_video(script: VideoScript, output_path: Path) -> Path:
         article_title_en = selected.get("title", selected.get("title_en", script.title))
         key_points = selected.get("ja_key_points", [])
 
+    section_bg_prompts = [section.bg_prompt for section in script.sections]
+    generated = generate_background_images(
+        article_title_en,
+        key_points,
+        num_images,
+        IMAGES_DIR,
+        custom_prompts=section_bg_prompts if any(section_bg_prompts) else None,
+    )
+    return [_path_to_data_url(path) for path, _ in generated] or [""] * num_images
+
+
+def compose_video(
+    script: VideoScript,
+    output_path: Path,
+    *,
+    require_generated_backgrounds: bool = False,
+) -> Path:
+    """台本から動画を生成してMP4に保存する"""
+    # CTA は最終セクションと同じ背景を使う。
+    all_sections = list(script.sections)
+    num_images = max(1, len(all_sections))
+    bg_list = (
+        _load_generated_backgrounds(num_images, IMAGES_DIR / "codex")
+        if require_generated_backgrounds
+        else None
+    )
+
     # 全セクションの音声を先に合成して total_duration を確定
     # (スクリプトのセクション + CTAセクション)
-    all_sections = list(script.sections)
     cta_wav_path = AUDIO_DIR / f"{len(all_sections):02d}_cta.wav"
     synthesize(CTA_NARRATION, cta_wav_path)
     cta_audio = AudioFileClip(str(cta_wav_path))
@@ -209,28 +256,8 @@ def compose_video(script: VideoScript, output_path: Path) -> Path:
 
     total_duration = sum(durations) + cta_duration
 
-    # 背景画像を複数生成（全セクション分、hookも含めてAI生成を使用）
-    num_ai_images = max(1, len(all_sections))
-
-    # セクションごとの bg_prompt を収集（存在する場合）
-    section_bg_prompts = [s.bg_prompt for s in all_sections]
-    custom_prompts = section_bg_prompts if any(section_bg_prompts) else None
-
-    # AI生成背景画像（全セクション共通）
-    bg_list: list[str] = []
-    ai_bg_results = generate_background_images(
-        article_title_en,
-        key_points,
-        num_ai_images,
-        IMAGES_DIR,
-        custom_prompts=custom_prompts,
-    )
-    for bg_path, _ in ai_bg_results:
-        bg_list.append(_path_to_data_url(bg_path))
-
-    # AI生成に失敗した場合、空文字列をフォールバック
-    if not bg_list:
-        bg_list = [""] * num_ai_images
+    if bg_list is None:
+        bg_list = _generate_legacy_backgrounds(script, num_images)
 
     # クリップ生成
     clips = []
@@ -284,7 +311,7 @@ def compose_video(script: VideoScript, output_path: Path) -> Path:
         section_start += duration
 
     # CTAセクション
-    cta_bg = bg_list[-1] if bg_list else hook_bg_data_url or ""
+    cta_bg = bg_list[-1]
     cta_audio = AudioFileClip(str(cta_wav_path))
     cta_video = generate_cta_clip(
         bg_data_url=cta_bg,
@@ -344,6 +371,13 @@ def save_metadata(script: VideoScript, output_path: Path) -> Path:
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    parser = argparse.ArgumentParser(description="台本と背景画像からショート動画を生成")
+    parser.add_argument(
+        "--require-generated-backgrounds",
+        action="store_true",
+        help="すべてのセクションに codex/bg_NN.png が生成されていることを必須にする",
+    )
+    args = parser.parse_args()
 
     script_path = PIPELINE_DIR / "03_script.json"
     if not script_path.exists():
@@ -353,7 +387,11 @@ def main():
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_path = OUTPUT_DIR / f"{timestamp}.mp4"
 
-    compose_video(script, output_path)
+    compose_video(
+        script,
+        output_path,
+        require_generated_backgrounds=args.require_generated_backgrounds,
+    )
     meta_path = save_metadata(script, output_path)
 
     # パスファイルに保存

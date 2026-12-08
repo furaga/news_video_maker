@@ -1,55 +1,56 @@
 # Codex版スケジューラー
 
-既存の `scripts/scheduler.bat` は引き続きClaude版です。
-Codex版は同じプロジェクトの `scripts/scheduler_codex.bat` を起動します。
+`scripts/scheduler.bat` と `scripts/run_pipeline.py` は既定で Codex を使います。
+`scripts/scheduler_codex.bat` も使用できます。Claude Code を使う場合は `--engine claude` を指定します。
 予約枠、`.env`、VOICEVOX、YouTube認証などは従来の設定を共用します。
 
 ## 準備
 
-実行するWindowsユーザーで `codex --version` と `codex login status` を確認します。
-未ログインなら `codex login` を実行してください。
+実行する Windows ユーザーで `codex --version` と `codex login status` を確認します。
+内蔵画像生成を使えるバージョンをインストールし、未ログインなら `codex login` で ChatGPT にログインします。
+背景画像の生成には Codex の内蔵 `image_gen` を使います。
 PATHで見つからない場合、環境変数 `CODEX_BIN` にCodexの実行ファイルのフルパスを指定できます。
-モデルを固定する場合は `CODEX_MODEL` を設定します。省略時はCodex CLIの設定を使います。
-Claudeのopus/sonnet/haiku指定はCodex版には適用しません。
+モデルを固定する場合は、ログインしたアカウントで利用可能なモデルを `CODEX_MODEL` に設定します。省略時は Codex CLI の設定を使います。
+Windows で `elevated` サンドボックスの初期化に失敗する環境では、`CODEX_WINDOWS_SANDBOX=unelevated` でこのパイプラインの実行に限り切り替えられます。
 
 ```bat
-scripts\scheduler_codex.bat
+scripts\scheduler.bat
 ```
 
 タスクスケジューラーからはこのバッチのフルパスを指定します。
-この変更でタスクの登録や実際の投稿は行いません。
 
 ## 確認と個別実行
 
 ```bat
 rem YouTubeの予約状況確認のみ。動画生成・投稿なし（YouTube認証は必要）
-scripts\scheduler_codex.bat --dry-run
+scripts\scheduler.bat --dry-run
 
 rem 個別に動画を生成・検証する。アップロードとコメント投稿はスキップ
-uv run python scripts/run_pipeline.py --engine codex --dry-run
+uv run python scripts/run_pipeline.py --dry-run
 
 rem 論文モード
-uv run python scripts/run_pipeline.py --engine codex --mode paper --dry-run
+uv run python scripts/run_pipeline.py --mode paper --dry-run
 
 rem 指定実行のステージ3から再開
-uv run python scripts/run_pipeline.py --engine codex --run-id example_1 --from-stage 3 --dry-run
+uv run python scripts/run_pipeline.py --run-id example_1 --from-stage 3 --dry-run
 ```
 
 `scheduler` の `--dry-run` と `run_pipeline` の `--dry-run` は上記の通り動作が異なります。
 スケジューラーは `config/schedule.yml` のモード・予約時刻を使います。
+動画生成には PATH 上の `ffmpeg` と `ffprobe`、Playwright の Chromium、VOICEVOX が必要です。
 
 ## ログと権限
 
-- スケジューラー: `logs/scheduler_codex.log`
+- スケジューラー: `logs/scheduler.log`（`scheduler_codex.bat` を使った場合は `logs/scheduler_codex.log`）
 - Codex詳細: `logs/YYYYMMDD/pipeline_codex_<run_id>.log`
+- 背景画像: `.cache/images/<run_id>/codex/bg_00.png` から台本のセクション順に保存
 - 生成結果: `report.md`
 - 終了コード: 成功・新規なしは0、CLIやパイプラインの失敗は1。
 
 Codexはworkspace-writeサンドボックスとネットワーク許可で実行します。
 承認ダイアログでは待機せず、権限不足はログに残して失敗します。
-uv・Hugging Face・Torchのキャッシュは、対応する環境変数が未指定なら
-`.cache/codex-tools/` 配下を使います。初回はモデルなどの再ダウンロードが必要になる場合があります。
+UV_CACHE_DIR が未指定なら `.cache/codex-tools/uv` を使います。
 独自のキャッシュ場所を指定した場合は、その場所への書き込み権限も必要です。
+同じ台本でステージ4から再開すると、保存済みの背景画像を再利用できます。台本を手動で差し替えた場合は新しい実行 ID を使ってください。
 
-Codexの非対話実行と構造化出力:
-https://learn.chatgpt.com/docs/non-interactive-mode
+[Codex の非対話実行と構造化出力](https://learn.chatgpt.com/docs/non-interactive-mode)・[Codex の画像生成](https://learn.chatgpt.com/docs/image-generation)

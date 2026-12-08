@@ -42,11 +42,15 @@ class CodexPipelineTests(unittest.TestCase):
 
     def test_options_environment_and_stdin(self):
         original_id = os.environ.get("PIPELINE_RUN_ID")
-        with patch.dict(os.environ, {"CODEX_MODEL": "configured-model"}), \
+        with patch.dict(os.environ, {
+            "CODEX_MODEL": "configured-model", "CODEX_WINDOWS_SANDBOX": "unelevated",
+        }), patch.object(pipeline_codex, "_IS_WINDOWS", True), \
                 patch.object(pipeline_codex.subprocess, "run", side_effect=self.fake_cli()):
             self.assertEqual(asyncio.run(pipeline_codex.run(True, 3, "resume_1", "2026-10-01T00:00:00Z", "paper")), 0)
         self.assertIn("workspace-write", self.cmd)
         self.assertIn("configured-model", self.cmd)
+        self.assertEqual(self.cmd[self.cmd.index("--enable") + 1], "image_generation")
+        self.assertIn('windows.sandbox="unelevated"', self.cmd)
         self.assertEqual(self.cmd[-1], "-")
         self.assertEqual(self.kwargs["env"]["PIPELINE_RUN_ID"], "resume_1")
         self.assertEqual(os.environ.get("PIPELINE_RUN_ID"), original_id)
@@ -71,6 +75,13 @@ class CodexPipelineTests(unittest.TestCase):
             self.assertEqual(asyncio.run(pipeline_codex.run(run_id="../escape")), 1)
             with patch.object(pipeline_codex.shutil, "which", return_value=None):
                 self.assertEqual(asyncio.run(pipeline_codex.run(run_id="valid")), 1)
+            launch.assert_not_called()
+
+    def test_invalid_windows_sandbox_does_not_launch(self):
+        with patch.dict(os.environ, {"CODEX_WINDOWS_SANDBOX": "invalid"}), \
+                patch.object(pipeline_codex, "_IS_WINDOWS", True), \
+                patch.object(pipeline_codex.subprocess, "run") as launch:
+            self.assertEqual(asyncio.run(pipeline_codex.run()), 1)
             launch.assert_not_called()
 
 
