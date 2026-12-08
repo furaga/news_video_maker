@@ -1,6 +1,8 @@
 # Codex 動画生成パイプライン
 
-末尾の実行パラメータに従い、取得から動画生成・検証・予約投稿まで順次完了する。
+末尾の実行パラメータの `phase` に対応する手順だけを実行する。
+`prepare` は取得・選定・台本・背景画像を担当する。準備が終わると、呼び出し元の Python が動画合成と技術検証を行う。
+`review` は技術検証の結果と映像を確認し、必要に応じて公開処理を行う。
 これはソースコード変更の依頼ではない。Pythonツールと生成データを扱う運用タスクである。
 
 ## 共通ルール
@@ -16,11 +18,11 @@
   成功扱いせず `failed` とする。手順の省略や検証結果の捏造は禁止。
 - シェルの構文は実際のOSに合わせる。Pythonは `uv run python` で実行する。
 - ソースコード、設定、認証ファイルの内容を表示・変更しない。既存ツールによる認証更新は許容する。
-- 各処理の要点を `logs/<yyyymmdd>/` に記録し、最後に `report.md` に
-  run_id、mode、結果、取得件数、選定内容、動画パス・尺、YouTube URL、コメント結果、エラーを記録する。
-- 中間成果物だけで完了しない。失敗時は後続の生成・投稿を止める。
+- 各処理の要点を `logs/<yyyymmdd>/` に記録する。`review` の終了時、または `prepare` で新規コンテンツがないか失敗した場合は
+  `report.md` に run_id、mode、結果、取得件数、選定内容、動画パス・尺、YouTube URL、コメント結果、エラーのうち判明した内容を記録する。
+- 一つのフェーズ内の必要な手順をすべて実行してから最終応答を返す。失敗時は後続の生成・投稿を止める。
 
-## 手順
+## prepare
 
 1. `from_stage <= 1` の場合のみ取得する。
    - news: `uv run python -m news_video_maker.fetcher.rss`。
@@ -36,7 +38,7 @@
    newsは `.claude/commands/generate-script.md`、paperは `generate-script-paper.md` を読み実行する。
    `bg_prompt` は Codex の画像生成ツールに渡す構図の説明として書く。
    `03_script.json` を検証して次に進む。
-4. `from_stage <= 4` の場合、Codex の内蔵画像生成ツール `image_gen` で背景を作り、動画を合成する。
+4. Codex の内蔵画像生成ツール `image_gen` で背景を作る。
    - `03_script.json` の `sections` の順に、各 `bg_prompt` から背景画像を1枚生成する。
      `bg_prompt` が空の場合は、そのセクションの内容をもとに被写体を決める。
      縦長で、被写体を中央付近に配置し、字幕を重ねる中央から下部は見やすくする。
@@ -46,15 +48,16 @@
      CTA は動画合成時に最後の背景を再利用する。別途生成しない。
    - `from_stage == 4` で同じ台本から再開するときは、保存済みの正常な PNG を再利用してよい。
      台本を生成し直した場合は全枚数を新しく生成する。ツールを使えない場合や必要な画像がそろわない場合は `failed` とする。
-   - `uv run python -m news_video_maker.video.composer --require-generated-backgrounds` を実行する。失敗なら停止する。
-5. 再開時も投稿前の検証を省略しない。
-   - `uv run python -m news_video_maker.video.validator` を実行する。
-     終了コードが非ゼロ、`04_validation.json` の `ok` がfalse、または `frames` が空なら停止する。
+   - 全セクション分の PNG を確認できたら準備完了として `success` を返す。
+
+## review
+
+1. `.cache/pipeline/{run_id}/04_validation.json` の `ok` がtrueで、`frames` が空でないことを確認する。
    - `.claude/commands/validate-video.md` を読み、全フレームを画像表示して視覚検証する。
      `04_validation.json` の `ok` と `visual_check.ok` が両方trueであることを確認する。
      画像表示機能が使えない場合も停止する。
-6. `dry_run=true` ならアップロードとコメント投稿を一切行わず、検証済み動画の報告で終了する。
-7. `dry_run=false` なら次を順に行う。
+2. `dry_run=true` ならアップロードとコメント投稿を一切行わず、検証済み動画の報告で終了する。
+3. `dry_run=false` なら次を順に行う。
    - `.claude/commands/generate-metadata.md` の手順で `05_metadata.json` と `05_comment.txt` を生成・検証する。
    - `uv run python -m news_video_maker.uploader.youtube` を実行する。
      `publish_at` が空でなければ `--publish-at` にその値を引用して渡す。
@@ -65,6 +68,6 @@
 
 ## 最終応答
 
-report.mdを保存した後、指定されたJSONスキーマに従い最終応答する。
-`status` は全工程完了なら `success`、新規コンテンツなしなら `no_content`、
+指定されたJSONスキーマに従い最終応答する。
+`status` は担当するフェーズが完了したら `success`、新規コンテンツなしなら `no_content`、
 それ以外の失敗・中断なら `failed`。`summary` に日本語で結果・エラーを短く記載する。

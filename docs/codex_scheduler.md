@@ -47,7 +47,8 @@ uv run python scripts/run_pipeline.py --run-id example_1 --from-stage 3 --dry-ru
 - 生成結果: `report.md`
 - 終了コード: 成功・新規なしは0、CLIやパイプラインの失敗は1。
 
-Codexはworkspace-writeサンドボックスとネットワーク許可で実行します。
+Codex は workspace-write サンドボックスとネットワーク許可で実行します。
+動画合成と FFmpeg による技術検証は、Python ランナーが決められたコマンドで実行します。
 承認ダイアログでは待機せず、権限不足はログに残して失敗します。
 UV_CACHE_DIR が未指定なら `.cache/codex-tools/uv` を使います。
 独自のキャッシュ場所を指定した場合は、その場所への書き込み権限も必要です。

@@ -4,9 +4,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from typing import TextIO
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 _IS_WINDOWS = os.name == "nt"
@@ -19,6 +21,45 @@ RESULT_SCHEMA = {
     "required": ["status", "summary"],
     "additionalProperties": False,
 }
+
+
+def _run_command(cmd: list[str], env: dict[str, str], log: TextIO,
+                 *, input_text: str | None = None) -> int:
+    log.flush()
+    completed = subprocess.run(cmd, input=input_text, encoding="utf-8",
+                               stdout=log, stderr=subprocess.STDOUT,
+                               cwd=PROJECT_DIR, env=env, check=False)
+    return completed.returncode
+
+
+def _run_codex_phase(cmd: list[str], prompt: str, parameters: dict, phase: str,
+                     temp: Path, env: dict[str, str], log: TextIO) -> str:
+    # 各フェーズの結果を分け、前の結果を誤って読み込まない。
+    result_path = temp / f"{phase}.json"
+    phase_parameters = dict(parameters, phase=phase)
+    encoded = json.dumps(phase_parameters, ensure_ascii=False)
+    log.write(f"\n=== {datetime.now().isoformat()} {encoded} ===\n")
+    exit_code = _run_command(
+        [*cmd, "--output-last-message", str(result_path), "-"], env, log,
+        input_text=prompt + "\n\n今回の実行パラメータ(JSON):\n" + encoded,
+    )
+    if exit_code:
+        raise RuntimeError(f"Codex CLI ({phase}) exit={exit_code}")
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    statuses = ("success", "no_content", "failed") if phase == "prepare" else ("success", "failed")
+    if (not isinstance(result, dict) or result.get("status") not in statuses
+            or not isinstance(result.get("summary"), str)):
+        raise ValueError(f"Codex の最終結果が不正です ({phase})")
+    log.write("\n[Result] " + json.dumps(result, ensure_ascii=False) + "\n")
+    print(f"[Codex] {phase} {result['status']}: {result['summary']}", flush=True)
+    return result["status"]
+
+
+def _run_video_step(module: str, env: dict[str, str], log: TextIO, *args: str) -> None:
+    log.write(f"\n=== {datetime.now().isoformat()} {module} ===\n")
+    exit_code = _run_command([sys.executable, "-m", module, *args], env, log)
+    if exit_code:
+        raise RuntimeError(f"{module} exit={exit_code}")
 
 
 async def run(dry_run: bool = False, from_stage: int = 1, run_id: str = "",
@@ -53,44 +94,38 @@ async def run(dry_run: bool = False, from_stage: int = 1, run_id: str = "",
                       publish_at=publish_at, mode=mode)
     try:
         prompt = (PROJECT_DIR / "prompts" / "codex_pipeline.md").read_text(encoding="utf-8")
-        prompt += "\n\n今回の実行パラメータ(JSON):\n" + json.dumps(parameters, ensure_ascii=False)
-        # 再開時にも古い成功結果が残らないよう、実行ごとの一時ファイルを使う。
-        with tempfile.TemporaryDirectory(prefix="codex-", dir=log_dir) as temp:
-            schema_path = Path(temp) / "schema.json"
-            result_path = Path(temp) / "result.json"
+        with (tempfile.TemporaryDirectory(prefix="codex-", dir=log_dir) as temp_dir,
+              log_path.open("a", encoding="utf-8") as log):
+            temp = Path(temp_dir)
+            schema_path = temp / "schema.json"
             schema_path.write_text(json.dumps(RESULT_SCHEMA), encoding="utf-8")
             cmd = [executable, "--search", "--enable", "image_generation",
                    "--ask-for-approval", "never", "exec",
                    "--cd", str(PROJECT_DIR), "--sandbox", "workspace-write",
                    "-c", "sandbox_workspace_write.network_access=true",
                    "-c", 'shell_environment_policy.inherit="all"',
-                   "--color", "never", "--output-schema", str(schema_path),
-                   "--output-last-message", str(result_path)]
+                   "--color", "never", "--output-schema", str(schema_path)]
             if windows_sandbox:
                 cmd.extend(["-c", f'windows.sandbox="{windows_sandbox}"'])
             if os.environ.get("CODEX_MODEL"):
                 cmd.extend(["--model", os.environ["CODEX_MODEL"]])
-            cmd.append("-")
             print(f"[Codex] run_id={run_id} log={log_path}", flush=True)
-            with log_path.open("a", encoding="utf-8") as log:
-                log.write(f"\n=== {datetime.now().isoformat()} {json.dumps(parameters)} ===\n")
-                log.flush()
-                completed = subprocess.run(cmd, input=prompt, encoding="utf-8",
-                                           stdout=log, stderr=subprocess.STDOUT,
-                                           cwd=PROJECT_DIR, env=env, check=False)
-            if completed.returncode != 0:
-                print(f"[Error] Codex CLI exit={completed.returncode}; {log_path}")
-                return 1
-            result = json.loads(result_path.read_text(encoding="utf-8"))
-            if (not isinstance(result, dict)
-                    or result.get("status") not in ("success", "no_content", "failed")
-                    or not isinstance(result.get("summary"), str)):
-                raise ValueError("Codex の最終結果が不正です")
-            with log_path.open("a", encoding="utf-8") as log:
-                log.write("\n[Result] " + json.dumps(result, ensure_ascii=False) + "\n")
-            print(f"[Codex] {result['status']}: {result['summary']}", flush=True)
-            return 0 if result["status"] in {"success", "no_content"} else 1
-    except (OSError, ValueError) as exc:
+            if from_stage <= 4:
+                status = _run_codex_phase(cmd, prompt, parameters, "prepare", temp, env, log)
+                if status != "success":
+                    return 0 if status == "no_content" else 1
+                # Playwright などのローカルツールはランナーが固定コマンドで起動する。
+                _run_video_step("news_video_maker.video.composer", env, log,
+                                "--require-generated-backgrounds")
+            _run_video_step("news_video_maker.video.validator", env, log)
+            validation_path = PROJECT_DIR / ".cache" / "pipeline" / run_id / "04_validation.json"
+            validation = json.loads(validation_path.read_text(encoding="utf-8"))
+            if (not isinstance(validation, dict) or validation.get("ok") is not True
+                    or not isinstance(validation.get("frames"), list) or not validation["frames"]):
+                raise ValueError("動画の技術チェックが完了していません。検証結果と ffmpeg / ffprobe を確認してください。")
+            status = _run_codex_phase(cmd, prompt, parameters, "review", temp, env, log)
+            return 0 if status == "success" else 1
+    except (OSError, ValueError, RuntimeError) as exc:
         print(f"[Error] Codex パイプライン: {exc}", flush=True)
         with log_path.open("a", encoding="utf-8") as log:
             log.write(f"\n[Error] {exc}\n")

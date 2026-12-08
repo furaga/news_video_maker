@@ -6,9 +6,9 @@
 
 ```
 scripts/run_pipeline.py
-  → Codex CLI (`codex exec`)
-    → 記事選定・台本・メタデータ・背景画像を生成
-    → Python で音声合成・動画合成・検証・投稿
+  1. Codex CLI で情報収集を進め、台本と背景画像を生成
+  2. Python で音声合成・動画合成・技術検証
+  3. Codex CLI で映像を確認し、メタデータ生成と投稿を進める
 ```
 
 ### ニュースモード（デフォルト）
