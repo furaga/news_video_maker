@@ -229,6 +229,7 @@ def compose_video(
     # CTA は最終セクションと同じ背景を使う。
     all_sections = list(script.sections)
     num_images = max(1, len(all_sections))
+    background_fit = "contain" if require_generated_backgrounds else "cover"
     bg_list = (
         _load_generated_backgrounds(num_images, IMAGES_DIR / "codex")
         if require_generated_backgrounds
@@ -305,6 +306,7 @@ def compose_video(
             section_start=section_start,
             total_duration=total_duration,
             annotations=section.annotations or None,
+            background_fit=background_fit,
         )
         video_clip = video_clip.with_audio(audio)
         clips.append(video_clip)
@@ -318,6 +320,7 @@ def compose_video(
         duration=cta_duration,
         section_start=section_start,
         total_duration=total_duration,
+        background_fit=background_fit,
     )
     cta_video = cta_video.with_audio(cta_audio)
     clips.append(cta_video)
