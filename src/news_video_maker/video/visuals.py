@@ -65,7 +65,7 @@ _BACKGROUND_MARKUP = """\
   </div>
 """
 
-_AI_IMAGE_LABEL = '<span class="ai-image-label">AI生成イメージ</span>'
+_AI_IMAGE_LABEL = '<span class="ai-image-label">イメージ</span>'
 
 _SUBTITLE_TEMPLATE = """\
 <!DOCTYPE html>
