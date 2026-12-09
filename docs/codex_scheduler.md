@@ -44,6 +44,7 @@ uv run python scripts/run_pipeline.py --run-id example_1 --from-stage 3 --dry-ru
 - スケジューラー: `logs/scheduler.log`（`scheduler_codex.bat` を使った場合は `logs/scheduler_codex.log`）
 - Codex詳細: `logs/YYYYMMDD/pipeline_codex_<run_id>.log`
 - 背景画像: `.cache/images/<run_id>/codex/bg_00.png` から台本のセクション順に保存
+- シーン構成: `.cache/pipeline/<run_id>/04_scene_plan.json`
 - 参考画像と出典: `.cache/images/<run_id>/codex/references/` と `.cache/pipeline/<run_id>/04_image_references.json`
 - 生成結果: `report.md`
 - 終了コード: 成功・新規なしは0、CLIやパイプラインの失敗は1。
@@ -55,6 +56,6 @@ UV_CACHE_DIR が未指定なら `.cache/codex-tools/uv` を使います。
 独自のキャッシュ場所を指定した場合は、その場所への書き込み権限も必要です。
 同じ台本でステージ4から再開すると、保存済みの背景画像を再利用できます。台本を手動で差し替えた場合は新しい実行 ID を使ってください。
 
-実物の外観が重要な場合は Codex が参考画像を検索し、利用条件を掲載元で確認してから、内蔵 ImageGen に画像を渡します。利用条件を確認できない場合は、調べた特徴から無地背景の基準画像を生成します。各シーンは被写体の外観をそろえつつ、内容に合わせて画角や動作を変えます。表示義務のある素材の情報は投稿時に動画説明欄へ入れます。
+台本の要点に合わせて、シーンごとに画面の主役・場所・行動を決めます。実物の外観が重要な場面は Codex が参考画像を検索し、掲載元で利用条件を確認してから、その被写体を描くシーンの ImageGen 入力に使います。繰り返し登場する被写体で利用条件を確認できない場合は、調べた特徴から無地背景の基準画像を生成します。表示義務のある素材の情報は投稿時に動画説明欄へ入れます。
 
 [Codex の非対話実行と構造化出力](https://learn.chatgpt.com/docs/non-interactive-mode)・[Codex の画像生成](https://learn.chatgpt.com/docs/image-generation)
