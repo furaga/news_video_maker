@@ -53,10 +53,15 @@ class VisualBackgroundTests(unittest.TestCase):
 
     def test_fit_keeps_top_and_bottom_edges_through_animation(self):
         for cta in (False, True):
-            with self.subTest(cta=cta), self._render_clip(cta=cta, background_fit="contain") as clip:
+            with self.subTest(cta=cta), self._render_clip(
+                cta=cta, background_fit="contain", show_ai_label=True
+            ) as clip:
                 for time in (0, self.duration - 0.5 / visuals.FPS):
                     with self.subTest(time=time):
-                        picture = clip.get_frame(time)[560:1440]
+                        frame = clip.get_frame(time)
+                        # 周辺のぼかしには白い文字がなく、ラベルだけが白く描画される。
+                        self.assertGreater(np.count_nonzero((frame[588:644, 48:228] == 255).all(axis=2)), 100)
+                        picture = frame[560:1440]
                         top = (picture == _TOP_COLOR).all(axis=2)
                         bottom = (picture == _BOTTOM_COLOR).all(axis=2)
                         self.assertGreater(np.count_nonzero(top), 1000)

@@ -307,6 +307,7 @@ def compose_video(
             total_duration=total_duration,
             annotations=section.annotations or None,
             background_fit=background_fit,
+            show_ai_label=require_generated_backgrounds,
         )
         video_clip = video_clip.with_audio(audio)
         clips.append(video_clip)
@@ -321,6 +322,7 @@ def compose_video(
         section_start=section_start,
         total_duration=total_duration,
         background_fit=background_fit,
+        show_ai_label=require_generated_backgrounds,
     )
     cta_video = cta_video.with_audio(cta_audio)
     clips.append(cta_video)

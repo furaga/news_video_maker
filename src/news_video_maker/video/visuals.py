@@ -48,14 +48,24 @@ _BACKGROUND_STYLE = """\
     transform: scale(0.96);
     transform-origin: center;
   }}
+  .ai-image-label {{
+    position: absolute; top: 28px; left: 48px;
+    z-index: 1;
+    padding: 8px 14px;
+    color: #fff; background: rgba(20, 18, 14, 0.85);
+    font-size: 32px; font-weight: 700; line-height: 1.25;
+  }}
 """
 
 _BACKGROUND_MARKUP = """\
   <div class="bg{fit_class}">
     <div class="bg-img" id="bg-img"></div>
     <div class="bg-foreground"></div>
+    {ai_label}
   </div>
 """
+
+_AI_IMAGE_LABEL = '<span class="ai-image-label">AI生成イメージ</span>'
 
 _SUBTITLE_TEMPLATE = """\
 <!DOCTYPE html>
@@ -512,6 +522,7 @@ def generate_subtitle_clip(
     annotations: dict[str, str] | None = None,
     *,
     background_fit: Literal["cover", "contain"] = "cover",
+    show_ai_label: bool = False,
 ) -> VideoClip:
     """字幕スタイルの VideoClip を返す。
 
@@ -523,7 +534,10 @@ def generate_subtitle_clip(
         width=WIDTH,
         height=HEIGHT,
         background_style=_BACKGROUND_STYLE.format(bg_data_url=bg_data_url or ""),
-        background_markup=_BACKGROUND_MARKUP.format(fit_class=" bg--contain" if background_fit == "contain" else ""),
+        background_markup=_BACKGROUND_MARKUP.format(
+            fit_class=" bg--contain" if background_fit == "contain" else "",
+            ai_label=_AI_IMAGE_LABEL if show_ai_label else "",
+        ),
         title_html=_chunk_to_html(title),
         subtitle_html=_chunk_to_html(subtitle_chunks[0] if subtitle_chunks else "", annotations),
     )
@@ -546,13 +560,17 @@ def generate_cta_clip(
     total_duration: float = 60.0,
     *,
     background_fit: Literal["cover", "contain"] = "cover",
+    show_ai_label: bool = False,
 ) -> VideoClip:
     """CTAセクション用 VideoClip を返す"""
     html = _CTA_TEMPLATE.format(
         width=WIDTH,
         height=HEIGHT,
         background_style=_BACKGROUND_STYLE.format(bg_data_url=bg_data_url or ""),
-        background_markup=_BACKGROUND_MARKUP.format(fit_class=" bg--contain" if background_fit == "contain" else ""),
+        background_markup=_BACKGROUND_MARKUP.format(
+            fit_class=" bg--contain" if background_fit == "contain" else "",
+            ai_label=_AI_IMAGE_LABEL if show_ai_label else "",
+        ),
         cta_text=html_module.escape("高評価とチャンネル登録\nよろしくお願いします！"),
     )
 
