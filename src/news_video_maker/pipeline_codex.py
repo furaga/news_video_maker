@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
+from dotenv import dotenv_values
+
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 _IS_WINDOWS = os.name == "nt"
 RESULT_SCHEMA = {
@@ -69,11 +71,16 @@ async def run(dry_run: bool = False, from_stage: int = 1, run_id: str = "",
     if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):
         print("[Error] run-id は英数字・ハイフン・アンダースコアのみ使用できます。")
         return 1
-    executable = shutil.which(os.environ.get("CODEX_BIN") or "codex")
+    env = os.environ.copy()
+    settings = dotenv_values(PROJECT_DIR / ".env", encoding="utf-8-sig")
+    for name in ("CODEX_BIN", "CODEX_MODEL", "CODEX_WINDOWS_SANDBOX", "FFMPEG_BIN_DIR"):
+        if value := settings.get(name):
+            env.setdefault(name, value)
+    executable = shutil.which(env.get("CODEX_BIN") or "codex")
     if not executable:
         print("[Error] Codex CLI が見つかりません。PATH または CODEX_BIN を設定してください。")
         return 1
-    windows_sandbox = os.environ.get("CODEX_WINDOWS_SANDBOX") if _IS_WINDOWS else None
+    windows_sandbox = env.get("CODEX_WINDOWS_SANDBOX") if _IS_WINDOWS else None
     if windows_sandbox and windows_sandbox not in {"elevated", "unelevated"}:
         print("[Error] CODEX_WINDOWS_SANDBOX には elevated または unelevated を指定してください。")
         return 1
@@ -81,9 +88,11 @@ async def run(dry_run: bool = False, from_stage: int = 1, run_id: str = "",
     log_dir = PROJECT_DIR / "logs" / datetime.now().strftime("%Y%m%d")
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"pipeline_codex_{run_id}.log"
-    env = os.environ.copy()
     env["PIPELINE_RUN_ID"] = run_id
     env["PYTHONIOENCODING"] = "utf-8"
+    if ffmpeg_dir := env.get("FFMPEG_BIN_DIR"):
+        bin_dir = PROJECT_DIR / ffmpeg_dir
+        env["PATH"] = os.pathsep.join(filter(None, (str(bin_dir), env.get("PATH"))))
     # ツールのキャッシュも書き込み可能なプロジェクト配下に収める。
     cache_dir = PROJECT_DIR / ".cache" / "codex-tools"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -107,8 +116,8 @@ async def run(dry_run: bool = False, from_stage: int = 1, run_id: str = "",
                    "--color", "never", "--output-schema", str(schema_path)]
             if windows_sandbox:
                 cmd.extend(["-c", f'windows.sandbox="{windows_sandbox}"'])
-            if os.environ.get("CODEX_MODEL"):
-                cmd.extend(["--model", os.environ["CODEX_MODEL"]])
+            if env.get("CODEX_MODEL"):
+                cmd.extend(["--model", env["CODEX_MODEL"]])
             print(f"[Codex] run_id={run_id} log={log_path}", flush=True)
             if from_stage <= 4:
                 status = _run_codex_phase(cmd, prompt, parameters, "prepare", temp, env, log)

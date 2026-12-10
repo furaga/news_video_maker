@@ -12,6 +12,7 @@
 PATHで見つからない場合、環境変数 `CODEX_BIN` にCodexの実行ファイルのフルパスを指定できます。
 モデルを固定する場合は、ログインしたアカウントで利用可能なモデルを `CODEX_MODEL` に設定します。省略時は Codex CLI の設定を使います。
 Windows で `elevated` サンドボックスの初期化に失敗する環境では、`CODEX_WINDOWS_SANDBOX=unelevated` でこのパイプラインの実行に限り切り替えられます。
+`CODEX_BIN`、`CODEX_MODEL`、`CODEX_WINDOWS_SANDBOX` はプロジェクトルートの `.env` にも書けます。起動時に環境変数が渡されていれば、そちらが優先されます。
 
 ```bat
 scripts\scheduler.bat
@@ -38,6 +39,7 @@ uv run python scripts/run_pipeline.py --run-id example_1 --from-stage 3 --dry-ru
 `scheduler` の `--dry-run` と `run_pipeline` の `--dry-run` は上記の通り動作が異なります。
 スケジューラーは `config/schedule.yml` のモード・予約時刻を使います。
 動画生成には PATH 上の `ffmpeg` と `ffprobe`、Playwright の Chromium、VOICEVOX が必要です。
+`ffmpeg` と `ffprobe` をプロジェクトから探す場合は、両方が入ったフォルダーを `.env` の `FFMPEG_BIN_DIR` に指定できます。相対パスの基準はプロジェクトルートです。
 
 ## ログと権限
 

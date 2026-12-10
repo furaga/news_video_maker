@@ -104,6 +104,21 @@ class CodexPipelineTests(unittest.TestCase):
                 self.assertEqual(asyncio.run(pipeline_codex.run(run_id="same_id")), expected)
                 self.assertEqual(self.commands_in_order(launch), ["prepare"])
 
+    def test_project_dotenv_loads_codex_settings_and_environment_takes_precedence(self):
+        (self.root / ".env").write_text(
+            'CODEX_MODEL=dotenv-model\nCODEX_WINDOWS_SANDBOX=unelevated\nFFMPEG_BIN_DIR=video-tools\n',
+            encoding="utf-8-sig",
+        )
+        for overrides, expected_model in (({}, "dotenv-model"), ({"CODEX_MODEL": "explicit"}, "explicit")):
+            with self.subTest(overrides=overrides), patch.dict(os.environ, overrides, clear=True), \
+                    patch.object(pipeline_codex, "_IS_WINDOWS", True), \
+                    patch.object(pipeline_codex.subprocess, "run", side_effect=self.fake_commands("no_content")):
+                self.assertEqual(asyncio.run(pipeline_codex.run(dry_run=True, run_id="dotenv")), 0)
+                self.assertEqual(self.cmd[self.cmd.index("--model") + 1], expected_model)
+                self.assertIn('windows.sandbox="unelevated"', self.cmd)
+                self.assertEqual(self.kwargs["env"]["PATH"].split(os.pathsep)[0], str(self.root / "video-tools"))
+                self.assertNotIn("CODEX_WINDOWS_SANDBOX", os.environ)
+
     def test_stage_five_starts_by_revalidating_existing_video(self):
         with patch.object(pipeline_codex.subprocess, "run", side_effect=self.fake_commands()) as launch:
             self.assertEqual(asyncio.run(pipeline_codex.run(from_stage=5)), 0)
