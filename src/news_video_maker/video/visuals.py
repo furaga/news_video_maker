@@ -5,6 +5,7 @@ import html as html_module
 import io
 import logging
 import re
+from typing import Literal
 
 import numpy as np
 from PIL import Image
@@ -16,6 +17,55 @@ WIDTH, HEIGHT = 1080, 1920
 FPS = 30
 
 # ---- HTML テンプレート -------------------------------------------------------
+
+_BACKGROUND_STYLE = """\
+  .bg {{
+    position: absolute;
+    top: 560px; left: 0; right: 0; bottom: 480px;
+    overflow: hidden;
+  }}
+  .bg-img, .bg-foreground {{
+    background-image: url('{bg_data_url}');
+    background-position: center;
+    background-repeat: no-repeat;
+  }}
+  .bg-img {{
+    position: absolute; inset: 0;
+    background-size: cover;
+    transform-origin: center;
+  }}
+  .bg-foreground {{ display: none; }}
+  .bg--contain {{ background: #14120E; }}
+  .bg--contain .bg-img {{
+    /* ぼかしの端が画像枠に入らないように広げる */
+    inset: -72px;
+    filter: blur(36px) brightness(0.55);
+  }}
+  .bg--contain .bg-foreground {{
+    display: block;
+    position: absolute; inset: 0;
+    background-size: contain;
+    transform: scale(0.96);
+    transform-origin: center;
+  }}
+  .ai-image-label {{
+    position: absolute; top: 28px; left: 48px;
+    z-index: 1;
+    padding: 8px 14px;
+    color: #fff; background: rgba(20, 18, 14, 0.85);
+    font-size: 32px; font-weight: 700; line-height: 1.25;
+  }}
+"""
+
+_BACKGROUND_MARKUP = """\
+  <div class="bg{fit_class}">
+    <div class="bg-img" id="bg-img"></div>
+    <div class="bg-foreground"></div>
+    {ai_label}
+  </div>
+"""
+
+_AI_IMAGE_LABEL = '<span class="ai-image-label">イメージ</span>'
 
 _SUBTITLE_TEMPLATE = """\
 <!DOCTYPE html>
@@ -31,20 +81,7 @@ _SUBTITLE_TEMPLATE = """\
     font-family: 'M PLUS 1p', 'BIZ UDGothic', 'Noto Sans JP', 'Meiryo', 'Yu Gothic', sans-serif;
     overflow: hidden; position: relative;
   }}
-  /* 背景画像（クリーム紙面と字幕の間に収まる窓） */
-  .bg {{
-    position: absolute;
-    top: 560px; left: 0; right: 0; bottom: 480px;
-    overflow: hidden;
-  }}
-  /* 内側の画像だけを中心基準でズーム／パンする（窓は固定） */
-  .bg-img {{
-    position: absolute; inset: 0;
-    background-image: url('{bg_data_url}');
-    background-size: cover; background-position: center;
-    transform: scale(1.0);
-    transform-origin: center center;
-  }}
+{background_style}
   /* タイトル部（上部クリーム紙面 top:0〜560px、下端に二重罫線） */
   .paper {{
     position: absolute;
@@ -99,7 +136,7 @@ _SUBTITLE_TEMPLATE = """\
 </style>
 </head>
 <body>
-  <div class="bg" id="bg"><div class="bg-img" id="bg-img"></div></div>
+{background_markup}
   <div class="paper">
     <div class="title-text">{title_html}</div>
   </div>
@@ -124,20 +161,7 @@ _CTA_TEMPLATE = """\
     font-family: 'M PLUS 1p', 'BIZ UDGothic', 'Noto Sans JP', 'Meiryo', 'Yu Gothic', sans-serif;
     overflow: hidden; position: relative;
   }}
-  /* 背景画像（字幕フレームと同じ窓に収めてクリーム紙面と統一） */
-  .bg {{
-    position: absolute;
-    top: 560px; left: 0; right: 0; bottom: 480px;
-    overflow: hidden;
-  }}
-  /* 内側の画像だけを中心基準でズーム／パンする（窓は固定） */
-  .bg-img {{
-    position: absolute; inset: 0;
-    background-image: url('{bg_data_url}');
-    background-size: cover; background-position: center;
-    transform: scale(1.0);
-    transform-origin: center center;
-  }}
+{background_style}
   .cta-center {{
     position: absolute; inset: 0;
     display: flex; flex-direction: column;
@@ -163,7 +187,7 @@ _CTA_TEMPLATE = """\
 </style>
 </head>
 <body>
-  <div class="bg" id="bg"><div class="bg-img" id="bg-img"></div></div>
+{background_markup}
   <div class="cta-center">
     <div class="cta-emoji">👍🔔</div>
     <div style="text-align: center;">
@@ -401,8 +425,7 @@ async def _render_frames_async(
 ) -> list[np.ndarray]:
     """Playwright でフレームをレンダリングする。
 
-    Ken Burns 効果: セクションローカル時間で scale 1.0→1.20 ＋ ゆっくりパン。
-    パン方向: section_start が偶数秒帯なら右パン (+1)、奇数秒帯なら左パン (-1)。
+    画面いっぱいの背景はズームとパンを適用する。全体表示の画像は枠に収まるまでゆっくり拡大する。
     """
     from playwright.async_api import async_playwright
 
@@ -442,9 +465,14 @@ async def _render_frames_async(
 
                 await page.evaluate(
                     """([localElapsed, sectionDuration, panDir]) => {
+                        const progress = Math.min(localElapsed / sectionDuration, 1.0);
+                        const foreground = document.querySelector('.bg--contain .bg-foreground');
+                        if (foreground) {
+                            foreground.style.transform = `scale(${0.96 + 0.04 * progress})`;
+                            return;
+                        }
                         const bgEl = document.getElementById('bg-img');
                         if (bgEl) {
-                            const progress = Math.min(localElapsed / sectionDuration, 1.0);
                             const bgScale = 1.0 + 0.20 * progress;
                             const panX = panDir * 40 * progress;
                             const panY = -15 * progress;
@@ -492,6 +520,9 @@ def generate_subtitle_clip(
     section_start: float = 0.0,
     total_duration: float = 60.0,
     annotations: dict[str, str] | None = None,
+    *,
+    background_fit: Literal["cover", "contain"] = "cover",
+    show_ai_label: bool = False,
 ) -> VideoClip:
     """字幕スタイルの VideoClip を返す。
 
@@ -502,7 +533,11 @@ def generate_subtitle_clip(
     html = _SUBTITLE_TEMPLATE.format(
         width=WIDTH,
         height=HEIGHT,
-        bg_data_url=bg_data_url or "",
+        background_style=_BACKGROUND_STYLE.format(bg_data_url=bg_data_url or ""),
+        background_markup=_BACKGROUND_MARKUP.format(
+            fit_class=" bg--contain" if background_fit == "contain" else "",
+            ai_label=_AI_IMAGE_LABEL if show_ai_label else "",
+        ),
         title_html=_chunk_to_html(title),
         subtitle_html=_chunk_to_html(subtitle_chunks[0] if subtitle_chunks else "", annotations),
     )
@@ -523,12 +558,19 @@ def generate_cta_clip(
     duration: float,
     section_start: float = 0.0,
     total_duration: float = 60.0,
+    *,
+    background_fit: Literal["cover", "contain"] = "cover",
+    show_ai_label: bool = False,
 ) -> VideoClip:
     """CTAセクション用 VideoClip を返す"""
     html = _CTA_TEMPLATE.format(
         width=WIDTH,
         height=HEIGHT,
-        bg_data_url=bg_data_url or "",
+        background_style=_BACKGROUND_STYLE.format(bg_data_url=bg_data_url or ""),
+        background_markup=_BACKGROUND_MARKUP.format(
+            fit_class=" bg--contain" if background_fit == "contain" else "",
+            ai_label=_AI_IMAGE_LABEL if show_ai_label else "",
+        ),
         cta_text=html_module.escape("高評価とチャンネル登録\nよろしくお願いします！"),
     )
 

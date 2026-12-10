@@ -5,32 +5,27 @@
 ## アーキテクチャ
 
 ```
-scripts/run_pipeline.py (Claude Agent SDK)
-  → Claude Code CLI
-    → .claude/commands/ の各コマンドを順次実行
+scripts/run_pipeline.py
+  1. Codex CLI で情報収集を進め、台本と背景画像を生成
+  2. Python で音声合成・動画合成・技術検証
+  3. Codex CLI で映像を確認し、メタデータ生成と投稿を進める
 ```
 
 ### ニュースモード（デフォルト）
 
-| ステージ | コマンド | 処理内容 | 実装 |
-|---|---|---|---|
-| 1 | `/fetch-news` | RSS からニュース記事を取得 | Python (feedparser) |
-| 2 | `/process` | 記事選定・日本語要約 | Claude LLM |
-| 3 | `/gen-script` | ナレーション台本生成 | Claude LLM |
-| 4 | `/gen-metadata` | YouTube メタデータ生成 | Claude LLM |
-| 5 | `/gen-video` | 音声合成 + 動画生成 | Python (VOICEVOX + moviepy) |
-| 6 | `/upload` | YouTube にアップロード | Python (YouTube Data API v3) |
+| ステージ | 処理内容 | 実装 |
+|---|---|---|
+| 1 | RSS からニュース記事を取得 | Python (feedparser) |
+| 2 | 記事選定・日本語要約 | Codex |
+| 3 | 日本語ナレーション台本の生成 | Codex |
+| 4 | 背景画像の生成・動画合成と検証 | Codex ImageGen・VOICEVOX・Playwright・MoviePy・FFmpeg |
+| 5 | メタデータの生成、YouTube へのアップロードとコメント投稿 | Codex・YouTube Data API v3 |
 
 ### 論文モード（`--mode paper`）
 
-| ステージ | コマンド | 処理内容 | 実装 |
-|---|---|---|---|
-| 1 | `/fetch-papers` | arXiv / HuggingFace Daily Papers から論文取得 | Python |
-| 2 | `/process-paper` | 論文選定・日本語要約 | Claude LLM |
-| 3 | `/gen-script-paper` | ナレーション台本生成 | Claude LLM |
-| 4〜6 | 共通 | 動画生成・アップロード | 同上 |
+ステージ1で arXiv や Hugging Face Daily Papers から論文を取得し、ステージ2〜3で論文を選定・要約して台本にする。ステージ4以降はニュースモードと共通。
 
-ステージ間のデータは `.cache/pipeline/` 以下の JSON ファイルで受け渡す。
+ステージ間のデータは `.cache/pipeline/<run_id>/` 以下の JSON ファイルで受け渡す。
 
 ## セットアップ
 
@@ -39,12 +34,15 @@ scripts/run_pipeline.py (Claude Agent SDK)
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)
 - [VOICEVOX](https://voicevox.hiroshiba.jp/)（ローカルで起動しておく、または自動起動）
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
+- [Codex CLI](https://learn.chatgpt.com/docs/cli)（実行するユーザーで `codex login`。内蔵 ImageGen を利用できる ChatGPT アカウントを使用）
+- [FFmpeg](https://ffmpeg.org/download.html)（`ffmpeg` と `ffprobe` を PATH に追加）
 
 ### インストール
 
 ```bash
 uv sync
+uv run playwright install chromium
+codex login status
 ```
 
 ### 環境変数
@@ -63,8 +61,8 @@ cp .env.example .env
 | `CHANNEL_HASHTAGS` | ハッシュタグ |
 | `CHANNEL_DESCRIPTION_FOOTER` | 説明欄のフッター |
 | `VOICEVOX_URL` | VOICEVOX エンジンの URL（デフォルト: `http://localhost:50021`） |
-| `SD_MODEL_ID` | 背景画像生成モデル（デフォルト: `Lykon/dreamshaper-8`） |
-| `VIDEO_BG_MODE` | `1` で AnimateDiff 背景動画モードを有効化 |
+
+Codex CLI の設定は[スケジューラーの手順](docs/codex_scheduler.md)を参照。内蔵 ImageGen は Codex のログインを使用する。
 
 ## 使い方
 
@@ -83,8 +81,8 @@ uv run python scripts/run_pipeline.py --dry-run
 # 翌日 08:00 JST に公開予約
 uv run python scripts/run_pipeline.py --publish-time 8:00
 
-# 途中ステージから再開（例: ステージ3 = 台本生成から）
-uv run python scripts/run_pipeline.py --from-stage 3
+# 同じ実行のステージ3（台本生成）から再開して、動画を検証する
+uv run python scripts/run_pipeline.py --run-id <run_id> --from-stage 3 --dry-run
 ```
 
 ### 定期スケジューラー
@@ -92,30 +90,18 @@ uv run python scripts/run_pipeline.py --from-stage 3
 指定した時刻スロットに動画が予約済みかチェックし、不足分を自動生成・投稿する。
 
 ```bash
-uv run python scripts/scheduler.py --config scheduler_config.yaml
+uv run python scripts/scheduler.py --once --config config/schedule.yml
 ```
 
-### 個別ステージ実行（Claude Code コマンド）
-
-Claude Code 内で各コマンドを個別に実行できる。
-
-```
-/fetch-news
-/process
-/gen-script
-/gen-metadata
-/gen-video
-/validate-video
-/review-video
-/upload
-```
+Windows タスクスケジューラーからは `scripts\scheduler.bat` で同じ処理を実行できる。定期実行と個別実行のどちらも、従来の Claude Code 経路を使う場合は `--engine claude` を指定する。
 
 ## プロジェクト構成
 
 ```
 src/news_video_maker/
   config.py             # 設定読み込み
-  pipeline.py           # パイプライン制御
+  pipeline_codex.py     # Codex CLI パイプライン制御
+  pipeline.py           # Claude Code 用パイプライン制御
   history.py            # 投稿履歴管理
   fetcher/
     rss.py              # RSS フィード取得
@@ -126,7 +112,7 @@ src/news_video_maker/
     tts.py              # VOICEVOX 音声合成
     visuals.py          # Playwright + HTML/CSS による映像素材生成
     composer.py         # 動画合成
-    background.py       # Stable Diffusion 背景画像生成
+    background.py       # Claude Code 用の Stable Diffusion 背景画像生成
     validator.py        # 動画バリデーション
   uploader/
     youtube.py          # YouTube アップロード
@@ -146,10 +132,7 @@ output/                 # 生成動画
   - 字幕: 黄色テキスト＋黒縁取り（YouTube Shorts セーフゾーン準拠）
   - タイトル: 白テキスト＋左赤ボーダー
   - Ken Burns 効果（ズームイン＋左右パン）
-- **背景画像**: Stable Diffusion（Lykon/dreamshaper-8）でセクション別に生成
-  - `SD_MODEL_ID` 環境変数でモデル変更可能
-  - diffusers 未インストール時は暗い青背景にフォールバック
-- **背景動画モード**: `VIDEO_BG_MODE=1` で AnimateDiff v3 による動画背景を有効化
+- **背景画像**: セクションごとの台本をもとに Codex の内蔵 ImageGen で生成。`.cache/images/<run_id>/codex/` に保存して動画の背景に使い、末尾の案内には最後の画像を再利用する。
 
 ## 仕様書
 
